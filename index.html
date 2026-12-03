@@ -748,7 +748,6 @@
     .tpl-label .tc { border:1px solid #000; display:flex; align-items:center; padding:0 6px; font-size:11.5px; font-weight:700; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
     .tpl-label .company { grid-column:1 / 5; justify-content:center; text-align:center; font-size:13px; }
     .tpl-label .ctn { grid-column:5; grid-row:1 / 7; justify-content:center; text-align:center; white-space:pre-line; line-height:1.25; font-size:12px; }
-    .tpl-label.ret .ctn { grid-row:1 / 8; }
     .tpl-label .lbl { justify-content:flex-start; }
     .tpl-label .val { justify-content:center; text-align:center; }
     .tpl-label .val.left { justify-content:flex-start; text-align:left; }
@@ -764,9 +763,6 @@
     @media print and (orientation: portrait) {
       #tplPrintRoot .tpl-flow .tpl-label:nth-child(5n) { break-after:page; page-break-after:always; }
     }
-    /* supplier return labels have 7 rows: slightly shorter rows keep 5 (portrait) / 4 (landscape) per page */
-    #tplPrintRoot .tpl-flow .tpl-label.ret { grid-auto-rows:24px; }
-    @media print and (orientation: landscape) { #tplPrintRoot .tpl-flow .tpl-label.ret { grid-auto-rows:22px; } }
     #tplPrintRoot .tpl-flow .tpl-label:last-child { break-after:auto !important; page-break-after:auto !important; }
     #tplPrintRoot .ts-table th, #tplPrintRoot .ts-table td { color:#000; border-bottom:1px solid #999; font-size:10.5px; padding:4px 5px; }
     #tplPrintRoot .ts-table { table-layout:fixed; width:100%; }
@@ -3667,6 +3663,12 @@
     // GOODS TRANSFER RECORD (inter-outlet transfers + TPL carton labels)
     // =====================================================================
     var TPL_FROM = 'SHBN';
+    // company line on the label follows the outlet: 1008-SHBN -> SERVAY EVERGREEN SDN BHD (SHBN)
+    function tplCompany_(rec) {
+      var code = (rec && rec.outlet) || (cat_() === 'OUTLET' ? (user_() || {}).loginId : viewOutlet_()) || '';
+      var m = /-([^-]+)$/.exec(String(code));
+      return 'SERVAY EVERGREEN SDN BHD (' + (m ? m[1] : TPL_FROM).toUpperCase() + ')';
+    }
     var MAX_UPLOAD_BYTES = 1024 * 1024;     // 1 MB per attachment
     var outlets = [];                           // [{code, name, hay, rank}]
     var trPending = [], trCompleted = [], trCurrent = null, trLast = null;
@@ -3805,9 +3807,9 @@
     // ---------- label (TPL to Outlet) ----------
     function buildTplLabel_(t, index, total) {
       return '<div class="tpl-label">' +
-        '<div class="tc company">SERVAY EVERGREEN SDN BHD (SHBN)</div>' +
+        '<div class="tc company">' + escapeHtml(tplCompany_(t)) + '</div>' +
         '<div class="tc ctn">' + escapeHtml('CTN\n' + index + '/' + total) + '</div>' +
-        '<div class="tc lbl">FROM</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(TPL_FROM) + '</div>' +
+        '<div class="tc lbl">FROM</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(tplCompany_(t).replace(/^.*\(|\)$/g, '')) + '</div>' +
         '<div class="tc lbl">TO</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(t.transferTo) + '</div>' +
         '<div class="tc lbl">ODO/PO</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(t.invoiceNo) + '</div>' +
         '<div class="tc lbl">DEPT</div><div class="tc val">' + escapeHtml(t.department) + '</div>' +
@@ -3841,10 +3843,9 @@
     // ---------- supplier return labels (TPL) ----------
     function rtDate_(r) { return r.rpoDateIso ? tplDate_(r.rpoDateIso) : (r.rpoDate || r.rpoDateDisplay || ''); }
     function buildReturnLabel_(r, index, total) {
-      return '<div class="tpl-label ret">' +
-        '<div class="tc company">SERVAY EVERGREEN SDN BHD (SHBN)</div>' +
+      return '<div class="tpl-label">' +
+        '<div class="tc company">' + escapeHtml(tplCompany_(r)) + '</div>' +
         '<div class="tc ctn">' + escapeHtml('CTN\n' + index + '/' + total) + '</div>' +
-        '<div class="tc lbl">FROM</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(TPL_FROM) + '</div>' +
         '<div class="tc lbl">TO</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(r.supplier || '') + '</div>' +
         '<div class="tc lbl">RPO NO</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(r.rpoNo || '') + '</div>' +
         '<div class="tc lbl">BRAND</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(r.brand || '') + '</div>' +
