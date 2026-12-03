@@ -748,6 +748,7 @@
     .tpl-label .tc { border:1px solid #000; display:flex; align-items:center; padding:0 6px; font-size:11.5px; font-weight:700; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
     .tpl-label .company { grid-column:1 / 5; justify-content:center; text-align:center; font-size:13px; }
     .tpl-label .ctn { grid-column:5; grid-row:1 / 7; justify-content:center; text-align:center; white-space:pre-line; line-height:1.25; font-size:12px; }
+    .tpl-label.ret .ctn { grid-row:1 / 8; }
     .tpl-label .lbl { justify-content:flex-start; }
     .tpl-label .val { justify-content:center; text-align:center; }
     .tpl-label .val.left { justify-content:flex-start; text-align:left; }
@@ -763,6 +764,9 @@
     @media print and (orientation: portrait) {
       #tplPrintRoot .tpl-flow .tpl-label:nth-child(5n) { break-after:page; page-break-after:always; }
     }
+    /* supplier return labels have 7 rows: slightly shorter rows keep 5 (portrait) / 4 (landscape) per page */
+    #tplPrintRoot .tpl-flow .tpl-label.ret { grid-auto-rows:24px; }
+    @media print and (orientation: landscape) { #tplPrintRoot .tpl-flow .tpl-label.ret { grid-auto-rows:22px; } }
     #tplPrintRoot .tpl-flow .tpl-label:last-child { break-after:auto !important; page-break-after:auto !important; }
     #tplPrintRoot .ts-table th, #tplPrintRoot .ts-table td { color:#000; border-bottom:1px solid #999; font-size:10.5px; padding:4px 5px; }
     #tplPrintRoot .ts-table { table-layout:fixed; width:100%; }
@@ -1290,6 +1294,20 @@
     </div>
 
     <!-- ============ GOODS TRANSFER: NEW ENTRY ============ -->
+    <!-- ============ SUPPLIER RETURN: SUBMITTED (preview) ============ -->
+    <div id="rtResultScreen" style="display:none;">
+      <div class="card">
+        <h2>Return Submitted</h2>
+        <div class="tr-ok" id="rtr_ok"></div>
+        <div id="rtr_list" style="margin-top:10px;"></div>
+        <p class="bk-help" id="rtr_note" style="margin:14px 0 0;"></p>
+        <div class="btn-row" style="margin-top:16px;">
+          <button class="btn-secondary" id="rtr_newBtn" type="button">New Entry</button>
+          <button class="btn-primary" id="rtr_printBtn" type="button">&#128424; Print TPL</button>
+        </div>
+      </div>
+    </div>
+
     <div id="storesScreen" style="display:none;">
       <span class="back-link" id="st_back">&larr; Back</span>
       <div class="card">
@@ -1777,10 +1795,13 @@
             <div class="pr-card">
               <div class="pr-card-top">
                 <div class="pr-label">RPO REFERENCE NUMBER</div>
+                <span style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="pr-edit-btn" id="dt_tplBtn" title="Print carton labels (TPL)">&#128424; Print TPL</button>
                 <button type="button" class="pr-edit-btn" id="dt_editBtn" title="Edit this pending return">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                   Edit
                 </button>
+                </span>
               </div>
               <div class="pr-rpo" id="detailRpoNo"></div>
               <div class="pr-divider"></div>
@@ -2464,12 +2485,12 @@
     }
 
     function showScreen(id) {
-      ['homeScreen', 'pickedUpScreen', 'newReturnScreen', 'updateListScreen', 'updateDetailScreen', 'bulkReviewScreen', 'summaryScreen',
+      ['homeScreen', 'pickedUpScreen', 'newReturnScreen', 'updateListScreen', 'updateDetailScreen', 'bulkReviewScreen', 'summaryScreen', 'rtResultScreen',
        'trFindScreen', 'trNewScreen', 'trResultScreen', 'trLabelScreen', 'trPendingScreen', 'trBulkReviewScreen', 'trAwaitBulkReviewScreen', 'trDetailScreen', 'trCompletedScreen', 'trSummaryScreen', 'storesScreen', 'accountsScreen', 'suppliersScreen', 'auditScreen'].forEach(function (s) {
         document.getElementById(s).style.display = (s === id) ? 'block' : 'none';
       });
       if (id === 'homeScreen') { setActiveNav('navDashboard'); if (typeof loadDashTransfers_ === 'function') loadDashTransfers_(); }
-      else if (id === 'newReturnScreen') setActiveNav('navNewReturn');
+      else if (id === 'newReturnScreen' || id === 'rtResultScreen') setActiveNav('navNewReturn');
       else if (id === 'updateListScreen' || id === 'updateDetailScreen' || id === 'bulkReviewScreen') setActiveNav('navUpdateReturn');
       else if (id === 'summaryScreen') setActiveNav('navSummary');
       else if (id === 'pickedUpScreen') setActiveNav('navPickedUp');
@@ -2569,11 +2590,11 @@
       }] })
         .then(function (result) {
           setBusy_(btn, 'nr_progress', false, 'Submit');
-          showStatus('statusBanner', 'ok', 'Submitted RPO ' + rpoNo + ' (' + supplier + ').');
+          var sentRow = { rpoNo: rpoNo, brand: brand, department: department, totalCarton: totalCarton, rpoDateIso: rpoDate, remark: remark };
           clearNrForm();
           renderPendingCount(result.pendingCount);
           loadRecentActivity();
-          window.scrollTo(0, 0);
+          showReturnResult_([sentRow], supplier);
         })
         .catch(function (err) {
           setBusy_(btn, 'nr_progress', false, 'Submit');
@@ -2677,13 +2698,13 @@
       }) })
         .then(function (result) {
           setBusy_(btn, 'be_progress', false);
-          showStatus('statusBanner', 'ok', 'Submitted ' + result.added + ' RPO' + (result.added === 1 ? '' : 's') + ' for ' + supplier + '.');
+          var sentRows = beRows.map(function (r) { return { rpoNo: r.rpoNo, brand: r.brand, department: r.department, totalCarton: r.totalCarton, rpoDateIso: r.rpoDateIso, remark: r.remark }; });
           beRows = []; renderBeList();
           beSupplier.reset();           // Submitted By is kept for the next batch
           clearBeRowFields();
           renderPendingCount(result.pendingCount);
           loadRecentActivity();
-          window.scrollTo(0, 0);
+          showReturnResult_(sentRows, supplier);
         })
         .catch(function (err) {
           setBusy_(btn, 'be_progress', false);
@@ -3817,6 +3838,54 @@
     }
     window.addEventListener('resize', fitTplPreview_);
     window.addEventListener('orientationchange', function () { setTimeout(fitTplPreview_, 150); });
+    // ---------- supplier return labels (TPL) ----------
+    function rtDate_(r) { return r.rpoDateIso ? tplDate_(r.rpoDateIso) : (r.rpoDate || r.rpoDateDisplay || ''); }
+    function buildReturnLabel_(r, index, total) {
+      return '<div class="tpl-label ret">' +
+        '<div class="tc company">SERVAY EVERGREEN SDN BHD (SHBN)</div>' +
+        '<div class="tc ctn">' + escapeHtml('CTN\n' + index + '/' + total) + '</div>' +
+        '<div class="tc lbl">FROM</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(TPL_FROM) + '</div>' +
+        '<div class="tc lbl">TO</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(r.supplier || '') + '</div>' +
+        '<div class="tc lbl">RPO NO</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(r.rpoNo || '') + '</div>' +
+        '<div class="tc lbl">BRAND</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(r.brand || '') + '</div>' +
+        '<div class="tc lbl">DEPT</div><div class="tc val">' + escapeHtml(r.department || '') + '</div>' +
+        '<div class="tc lbl">DATE</div><div class="tc val left">' + escapeHtml(rtDate_(r)) + '</div>' +
+        '<div class="tc lbl">REMARK</div><div class="tc val" style="grid-column:2 / 5;">' + escapeHtml(r.remark || '') + '</div>' +
+        '</div>';
+    }
+    function buildReturnPages_(list) {
+      var html = '<div class="tpl-flow">';
+      list.forEach(function (r) {
+        var total = Number(r.totalCarton) || 1;
+        for (var i = 1; i <= total; i++) html += buildReturnLabel_(r, i, total);
+      });
+      return html + '</div>';
+    }
+    function openReturnLabels_(list, backFn) {
+      trLabelBack = backFn;
+      var n = list.reduce(function (a, r) { return a + (Number(r.totalCarton) || 1); }, 0);
+      $id('tl_sheet').innerHTML = buildReturnPages_(list);
+      $id('tl_note').textContent = (list.length === 1 ? 'RPO ' + list[0].rpoNo : list.length + ' RPOs') + ' - ' + n + ' label' + (n === 1 ? '' : 's') + ' (one per carton). In the print window choose Portrait or Landscape - the layout adjusts automatically.';
+      $id('tl_printBtn').onclick = function () { printRoot_(buildReturnPages_(list), '@page{ size:auto; margin:10mm; }'); };
+      showScreen('trLabelScreen'); window.scrollTo(0, 0);
+      fitTplPreview_();
+    }
+    var rtLast = [];
+    function showReturnResult_(list, supplier) {
+      rtLast = list.map(function (r) { return { supplier: supplier, rpoNo: r.rpoNo, brand: r.brand, department: r.department, totalCarton: r.totalCarton, rpoDate: r.rpoDate, rpoDateIso: r.rpoDateIso, remark: r.remark }; });
+      var n = rtLast.reduce(function (a, r) { return a + (Number(r.totalCarton) || 1); }, 0);
+      $id('rtr_ok').innerHTML = '&#10003; Saved ' + list.length + ' RPO' + (list.length === 1 ? '' : 's') + ' for <b>' + escapeHtml(supplier) + '</b> as <b>Pending</b>';
+      $id('rtr_list').innerHTML = rtLast.map(function (r) {
+        return '<div class="meta" style="margin:4px 0;"><b>' + escapeHtml(r.rpoNo) + '</b> &middot; ' + escapeHtml(r.brand || '-') + ' &middot; ' + escapeHtml(r.department || '') + ' &middot; ' + (Number(r.totalCarton) || 1) + ' ctn</div>';
+      }).join('');
+      $id('rtr_note').textContent = n + ' carton label' + (n === 1 ? '' : 's') + ' generated. Press Print TPL to preview and print them.';
+      showScreen('rtResultScreen'); window.scrollTo(0, 0);
+    }
+    $id('rtr_printBtn').addEventListener('click', function () { if (rtLast.length) openReturnLabels_(rtLast, function () { showScreen('rtResultScreen'); }); });
+    $id('rtr_newBtn').addEventListener('click', function () { showScreen('newReturnScreen'); });
+    $id('dt_tplBtn').addEventListener('click', function () {
+      var it = currentDetailItem; if (it) openReturnLabels_([it], function () { openDetail(it); });
+    });
     $id('tl_back').addEventListener('click', function () { if (trLabelBack) trLabelBack(); else showScreen('homeScreen'); });
 
     var tplPageStyleEl = document.createElement('style');
@@ -4585,7 +4654,7 @@
           it('Supplier', r.supplier) + it('Brand', r.brand) + it('Department', r.department) + it('RPO Date', r.rpoDateDisplay) +
           it('Quantity', qty) + it('Reason', r.reason) + it('Remark', r.remark) + it('Entered', r.dateSubmitted) + it('Entered By', r.submittedBy) +
           it('Status', r.status) + it('Pickup Date', r.pickupDateDisplay) + it('Updated By', r.updatedBy) + it('Updated', r.dateUpdated) +
-          '</div>' + (isMgmt_() ? '<div style="padding:6px 4px 12px;"><button type="button" class="btn-secondary bk-small pk-revert" data-id="' + escapeHtml(r.id) + '">Revert to Pending</button></div>' : '') + '</div></div>';
+          '</div>' + ('<div style="padding:6px 4px 12px;display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn-secondary bk-small pk-tpl" data-id="' + escapeHtml(r.id) + '">&#128424; Print TPL</button>' + (isMgmt_() ? '<button type="button" class="btn-secondary bk-small pk-revert" data-id="' + escapeHtml(r.id) + '">Revert to Pending</button>' : '') + '</div>') + '</div></div>';
       }).join('');
     }
     function loadPickedUp_(quiet) {
@@ -4605,6 +4674,12 @@
     $id('pk_search').addEventListener('input', function () { clearTimeout(pkTimer); pkTimer = setTimeout(function () { loadPickedUp_(); }, 300); });
     $id('pk_clearSearch').addEventListener('click', function () { $id('pk_search').value = ''; loadPickedUp_(); $id('pk_search').focus(); });
     $id('pk_list').addEventListener('click', function (e) {
+      var tp = e.target.closest && e.target.closest('.pk-tpl');
+      if (tp) {
+        var rec = pkItems.filter(function (x) { return String(x.id) === tp.getAttribute('data-id'); })[0];
+        if (rec) openReturnLabels_([rec], function () { showScreen('pickedUpScreen'); loadPickedUp_(); });
+        return;
+      }
       var rv = e.target.closest && e.target.closest('.pk-revert');
       if (rv) {
         if (!confirm('Revert this return to Pending? Its pickup date and updated-by will be cleared.')) return;
