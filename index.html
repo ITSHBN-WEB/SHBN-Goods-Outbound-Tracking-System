@@ -343,6 +343,16 @@
     .metric-label { color:#9baac0; font-size:10px; font-weight:800; letter-spacing:1.15px; }
     .metric-value { margin-top:12px; color:#f7fbff; font-size:42px; line-height:1; font-weight:800; text-shadow:0 0 22px rgba(34,211,238,.22); }
     .metric-foot { margin-top:9px; color:#8190a7; font-size:11px; }
+    .metric-row { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+    .overdue-alert { display:none; text-align:left; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.55); color:#ff5a5a; border-radius:12px; padding:9px 13px; font-size:13px; font-weight:800; line-height:1.35; cursor:pointer; animation:odBlink 1.1s steps(2,jump-none) infinite; }
+    .overdue-alert.show { display:block; }
+    .overdue-alert small { display:block; font-size:11px; font-weight:600; color:#ff8a8a; }
+    @keyframes odBlink { 0% { opacity:1; } 50% { opacity:.25; } 100% { opacity:1; } }
+    .od-filter { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 12px; }
+    .od-filter button { padding:7px 14px; font-size:13px; font-weight:700; border-radius:20px; color:#9fb0c8; background:transparent; border:1px solid rgba(148,163,184,.35); }
+    .od-filter button.active { color:#07131b; background:linear-gradient(100deg,#22d3ee,#60a5fa); border-color:transparent; }
+    .od-filter button.od.active { color:#fff; background:#dc2626; }
+    .od-tag { font-size:10.5px; font-weight:800; padding:3px 9px; border-radius:20px; color:#ffb4b4; background:rgba(239,68,68,.16); border:1px solid rgba(239,68,68,.5); flex-shrink:0; margin-left:auto; margin-right:8px; }
     .metric-action-title { margin-top:12px; color:#f7f8ff; font-size:21px; font-weight:750; }
     .metric-action-button {
       position:relative; z-index:1; margin-top:12px; padding:9px 13px; color:#f8faff;
@@ -1059,7 +1069,10 @@
       <section class="dashboard-metrics">
         <div class="metric-card">
           <div class="metric-top"><span class="metric-icon">↻</span><span class="metric-label">PENDING SUPPLIER RETURNS</span></div>
-          <div class="metric-value" id="dashboardPendingCount">—</div>
+          <div class="metric-row">
+            <div class="metric-value" id="dashboardPendingCount">—</div>
+            <button type="button" class="overdue-alert" id="dashboardOverdue" title="Show the overdue pending returns"></button>
+          </div>
           <div class="metric-foot">Returns awaiting completion</div>
           <button class="view-pending-link" type="button" id="dashboardViewPending">View pending returns <span aria-hidden="true">→</span></button>
         </div>
@@ -1693,6 +1706,10 @@
 
       <div class="card">
         <h2>Pending Returns (<span id="pendingCount">0</span>)</h2>
+        <div class="od-filter" id="odFilter">
+          <button type="button" class="active" id="odAll">All</button>
+          <button type="button" class="od" id="odOnly">Overdue 30+ days (<span id="odCount">0</span>)</button>
+        </div>
         <div id="pendingListWrap"></div>
         <div class="list-empty" id="pendingListEmpty" style="display:none;">No pending returns found.</div>
       </div>
@@ -2005,6 +2022,24 @@
     var departments = [];
     var reasons = [];
     var statuses = [];
+    // overdue = more than 30 days since the RPO date (due date = RPO date + 30 days)
+    var OVERDUE_DAYS = 30, pendingOverdueOnly = false;
+    function rpoAgeDays_(item) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(item && item.rpoDateIso || '');
+      if (!m) return null;
+      var n = new Date(), today = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
+      return Math.floor((today - Date.UTC(+m[1], +m[2] - 1, +m[3])) / 86400000);
+    }
+    function isOverdue_(item) { var a = rpoAgeDays_(item); return a !== null && a > OVERDUE_DAYS; }
+    function updateOverdue_() {
+      var n = pendingList.filter(isOverdue_).length;
+      var el = document.getElementById('dashboardOverdue');
+      if (el) {
+        el.classList.toggle('show', n > 0);
+        el.innerHTML = n > 0 ? '&#9888; ' + n + ' pending return' + (n === 1 ? ' is' : 's are') + ' overdue<small>More than ' + OVERDUE_DAYS + ' days from the RPO date. Tap to view.</small>' : '';
+      }
+      var c = document.getElementById('odCount'); if (c) c.textContent = n;
+    }
     var pendingList = [];      // cached list of PENDING returns (Update Return)
     var currentDetailItem = null;
 
@@ -2380,6 +2415,7 @@
     function renderPendingCount(count) {
       var dashboardCount = document.getElementById('dashboardPendingCount');
       if (dashboardCount) dashboardCount.textContent = Number(count || 0).toLocaleString();
+      updateOverdue_();
       // Pending count is displayed in the dashboard metric card only.
     }
 
@@ -2510,6 +2546,7 @@
       var search = document.getElementById('tp_search'); if (search) search.focus();
     });
     document.getElementById('dashboardViewPending').addEventListener('click', function () {
+      pendingOverdueOnly = false;
       showScreen('updateListScreen');
       loadPendingList();
       var search = document.getElementById('searchInput');
@@ -2811,6 +2848,14 @@
         });
     }
 
+    document.getElementById('odAll').addEventListener('click', function () { pendingOverdueOnly = false; renderPendingList(document.getElementById('searchInput').value.trim()); });
+    document.getElementById('odOnly').addEventListener('click', function () { pendingOverdueOnly = true; renderPendingList(document.getElementById('searchInput').value.trim()); });
+    document.getElementById('dashboardOverdue').addEventListener('click', function () {
+      pendingOverdueOnly = true;
+      showScreen('updateListScreen');
+      renderPendingList('');
+      loadPendingList();
+    });
     document.getElementById('searchInput').addEventListener('input', function () {
       renderPendingList(this.value.trim());
     });
@@ -2821,9 +2866,15 @@
       var countEl = document.getElementById('pendingCount');
 
       var filtered = pendingList;
+      updateOverdue_();
+      document.getElementById('odAll').classList.toggle('active', !pendingOverdueOnly);
+      document.getElementById('odOnly').classList.toggle('active', pendingOverdueOnly);
+      if (pendingOverdueOnly) {
+        filtered = pendingList.filter(isOverdue_).sort(function (a, b) { return a.rpoDateIso < b.rpoDateIso ? -1 : a.rpoDateIso > b.rpoDateIso ? 1 : 0; });
+      }
       if (filterText) {
         var needle = filterText.toUpperCase();
-        filtered = pendingList.filter(function (item) {
+        filtered = filtered.filter(function (item) {
           return String(item.rpoNo).toUpperCase().indexOf(needle) !== -1 ||
                  String(item.supplier).toUpperCase().indexOf(needle) !== -1;
         });
@@ -2845,6 +2896,7 @@
           '<div><div class="rpo">' + escapeHtml(item.rpoNo) + '</div>' +
           '<div class="meta">' + escapeHtml(item.supplier) + ' &middot; ' + escapeHtml(item.brand) + '</div>' +
           (item.dateSubmitted ? '<div class="meta">Entered ' + escapeHtml(item.dateSubmitted) + '</div>' : '') + '</div>' +
+          (isOverdue_(item) ? '<span class="od-tag">OVERDUE ' + rpoAgeDays_(item) + ' DAYS</span>' : '') +
           '<span class="pending-badge">PENDING</span>';
         div.addEventListener('click', function () { openDetail(item); });
         wrap.appendChild(div);
