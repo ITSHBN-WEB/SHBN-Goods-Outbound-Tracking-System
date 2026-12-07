@@ -348,6 +348,9 @@
     .overdue-alert.show { display:block; }
     .overdue-alert small { display:block; font-size:11px; font-weight:600; color:#ff8a8a; }
     @keyframes odBlink { 0% { opacity:1; } 50% { opacity:.25; } 100% { opacity:1; } }
+    .ts-table th.sortable { cursor:pointer; user-select:none; white-space:nowrap; }
+    .ts-table th.sortable:hover { color:#fff; }
+    .ts-table th .sort-ar { color:#22d3ee; font-size:10px; }
     .od-filter { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 12px; }
     .od-filter button { padding:7px 14px; font-size:13px; font-weight:700; border-radius:20px; color:#9fb0c8; background:transparent; border:1px solid rgba(148,163,184,.35); }
     .od-filter button.active { color:#07131b; background:linear-gradient(100deg,#22d3ee,#60a5fa); border-color:transparent; }
@@ -3098,6 +3101,36 @@
       }).map(function (o) { return o.r; });
     }
 
+    // ---- click a column heading to sort (first click ascending, click again for descending) ----
+    var SR_KEYS = ['supplier', 'department', 'brand', 'rpoNo', 'totalItem', 'totalCarton', 'rpoDateIso', 'reason', 'remark', 'submittedBy', 'dateSubmitted'];
+    var srSort = { k: 0, dir: 1 };                     // default: Supplier A-Z
+    function srVal_(r, k) {
+      var key = SR_KEYS[k], v = r[key];
+      if (key === 'totalItem' || key === 'totalCarton') return v === '' || v === null || v === undefined ? -1 : Number(v);
+      if (key === 'dateSubmitted') {
+        var m = /(\d+)[\/.](\d+)[\/.](\d+)\D+(\d+):(\d+)\s*(AM|PM)?/i.exec(String(v || ''));
+        if (!m) return 0;
+        var h = +m[4]; if (m[6]) { h = h % 12 + (/pm/i.test(m[6]) ? 12 : 0); }
+        return Date.UTC(+m[3], +m[2] - 1, +m[1], h, +m[5]);
+      }
+      return String(v === null || v === undefined ? '' : v).toUpperCase();
+    }
+    function srCmp_(a, b, k) {
+      var x = srVal_(a, k), y = srVal_(b, k);
+      if (typeof x === 'number') return x - y;
+      return x < y ? -1 : x > y ? 1 : 0;
+    }
+    function sortSr_(rows) {
+      var k = srSort.k, d = srSort.dir;
+      return rows.map(function (r, i) { return { r: r, i: i }; }).sort(function (A, B) {
+        var a = A.r, b = B.r, x = a.outlet || '', y = b.outlet || '';
+        if (x !== y) return x < y ? -1 : 1;                       // outlet grouping always comes first
+        var c = srCmp_(a, b, k) * d;
+        if (!c) c = srCmp_(a, b, 0) || srCmp_(a, b, 6) || srCmp_(a, b, 3);
+        return c || A.i - B.i;
+      }).map(function (o) { return o.r; });
+    }
+
     var SR_HEAD = ['Supplier', 'Department', 'Brand', 'RPO No', 'Total Item', 'Total Carton', 'RPO Date', 'Reason', 'Remark', 'Submitted By', 'Date Submitted'];
     function srCells_(r) { return [r.supplier, r.department, r.brand, r.rpoNo, r.totalItem, r.totalCarton, r.rpoDate, r.reason, r.remark, r.submittedBy, r.dateSubmitted]; }
     function srTableHtml_(cls) {
@@ -3106,7 +3139,11 @@
       var tot = w.reduce(function (a, b) { return a + b; }, 0);
       var cg = cls === 'print' ? '<colgroup>' + w.map(function (x) { return '<col style="width:' + (x * 100 / tot).toFixed(2) + '%">'; }).join('') + '</colgroup>' : '';
       var html = '<table class="ts-table">' + cg + '<thead><tr><th>#</th>' + (oc ? '<th>Outlet</th>' : '') +
-        SR_HEAD.map(function (h, i) { return '<th' + (i === 4 || i === 5 ? ' class="num"' : '') + '>' + h + '</th>'; }).join('') + '</tr></thead><tbody>';
+        SR_HEAD.map(function (h, i) {
+          var cl = (i === 4 || i === 5 ? 'num' : '') + (cls === 'screen' && i < SR_KEYS.length ? ' sortable' : '');
+          var ar = cls === 'screen' && srSort.k === i ? '<span class="sort-ar">' + (srSort.dir === 1 ? ' \u25B2' : ' \u25BC') + '</span>' : '';
+          return '<th' + (cl ? ' class="' + cl.trim() + '"' : '') + (cls === 'screen' ? ' data-k="' + i + '" title="Click to sort"' : '') + '>' + h + ar + '</th>';
+        }).join('') + '</tr></thead><tbody>';
       outletGroups_(srRows, srScope).forEach(function (g) {
         if (groupByOutlet_(srScope)) html += '<tr class="ts-group"><td colspan="' + n + '">' + escapeHtml(g.outlet) + '  -  ' + g.rows.length + ' pending return' + (g.rows.length === 1 ? '' : 's') + '</td></tr>';
         g.rows.forEach(function (r, i) {
@@ -3139,7 +3176,7 @@
         .then(function (rows) {
           summaryRan = true; srScope = scope;
           rows.forEach(prepRow_);
-          srRows = sortByOutlet_(rows); srStamp = nowStamp_();
+          srRows = sortSr_(rows); srStamp = nowStamp_();
           btn.disabled = false; btn.textContent = 'Run';
           renderSummaryReport();
         })
@@ -3147,6 +3184,14 @@
           btn.disabled = false; btn.textContent = 'Run';
           alert('Failed to load report: ' + (err && err.message ? err.message : 'unknown error'));
         });
+    });
+    $id('sr_tableWrap').addEventListener('click', function (e) {
+      var th = e.target.closest && e.target.closest('th[data-k]');
+      if (!th || !srRows.length) return;
+      var k = Number(th.getAttribute('data-k'));
+      if (srSort.k === k) srSort.dir = -srSort.dir; else { srSort.k = k; srSort.dir = 1; }
+      srRows = sortSr_(srRows);
+      renderSummaryReport();
     });
     document.getElementById('sr_printBtn').addEventListener('click', function () {
       if (!srRows.length) return;
