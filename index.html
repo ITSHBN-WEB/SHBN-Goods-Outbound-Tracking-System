@@ -351,6 +351,13 @@
     .ts-table th.sortable { cursor:pointer; user-select:none; white-space:nowrap; }
     .ts-table th.sortable:hover { color:#fff; }
     .ts-table th .sort-ar { color:#22d3ee; font-size:10px; }
+    .av-zoom { display:flex; align-items:center; gap:4px; background:rgba(148,163,184,.12); border-radius:10px; padding:3px; }
+    .av-zoom button { min-width:34px; padding:6px 10px; font-size:15px; font-weight:700; border-radius:8px; background:transparent; color:#dbe6f5; }
+    .av-zoom button:hover { background:rgba(34,211,238,.18); }
+    .av-zoom span { min-width:48px; text-align:center; font-size:13px; font-weight:700; color:#9fb0c8; }
+    #av_body img.zoomable { display:block; margin:0 auto; cursor:zoom-in; user-select:none; -webkit-user-drag:none; }
+    #av_body img.zoomable.zoomed { cursor:grab; }
+    #av_body img.zoomable.grabbing { cursor:grabbing; }
     .od-filter { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 12px; }
     .od-filter button { padding:7px 14px; font-size:13px; font-weight:700; border-radius:20px; color:#9fb0c8; background:transparent; border:1px solid rgba(148,163,184,.35); }
     .od-filter button.active { color:#07131b; background:linear-gradient(100deg,#22d3ee,#60a5fa); border-color:transparent; }
@@ -1953,11 +1960,17 @@
       <div class="edit-head">
         <h3 id="av_title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;"></h3>
         <div style="display:flex;align-items:center;gap:10px;flex:none;">
+          <span id="av_zoom" class="av-zoom" style="display:none;">
+            <button type="button" id="av_out" aria-label="Zoom out">&minus;</button>
+            <span id="av_pct">100%</span>
+            <button type="button" id="av_in" aria-label="Zoom in">+</button>
+            <button type="button" id="av_fit">Fit</button>
+          </span>
           <a id="av_download" class="btn-secondary bk-small" style="text-decoration:none;padding:8px 14px;border-radius:10px;" href="#" download>&#11015; Download</a>
           <button type="button" class="edit-x" id="av_close" aria-label="Close">&times;</button>
         </div>
       </div>
-      <div id="av_body" style="padding:14px;text-align:center;max-height:76vh;overflow:auto;"></div>
+      <div id="av_body" style="padding:14px;text-align:center;max-height:76vh;overflow:auto;touch-action:pan-x pan-y;"></div>
     </div>
   </div>
 
@@ -4415,19 +4428,72 @@
     function closeTrEdit() { $id('trEditModal').classList.remove('open'); }
     $id('td_editBtn').addEventListener('click', openTrEdit);
     // ---- attachment viewer popup (instead of a new browser window) ----
+    var avZ = 1, avFit = null, AV_MAX = 6;
+    function avImg_() { return $id('av_body').querySelector('img.zoomable'); }
+    // zoom around a point (cx, cy in av_body client coordinates); default = centre of the visible area
+    function avSetZoom_(z, cx, cy) {
+      var img = avImg_(), body = $id('av_body'); if (!img || !avFit) return;
+      z = Math.max(1, Math.min(AV_MAX, z));
+      var r = body.getBoundingClientRect();
+      if (cx === undefined) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+      var px = (body.scrollLeft + cx - r.left) / (img.offsetWidth + 28 || 1), py = (body.scrollTop + cy - r.top) / (img.offsetHeight + 28 || 1);
+      avZ = z;
+      if (z === 1) { img.style.maxWidth = '100%'; img.style.maxHeight = '72vh'; img.style.width = ''; img.classList.remove('zoomed'); }
+      else { img.style.maxWidth = 'none'; img.style.maxHeight = 'none'; img.style.width = Math.round(avFit * z) + 'px'; img.classList.add('zoomed'); }
+      body.scrollLeft = px * (img.offsetWidth + 28) - (cx - r.left);
+      body.scrollTop = py * (img.offsetHeight + 28) - (cy - r.top);
+      $id('av_pct').textContent = Math.round(z * 100) + '%';
+    }
     function openAttViewer_(url, name, type) {
       var isPdf = type === 'application/pdf' || /\.pdf($|\?)/i.test(url);
       $id('av_title').textContent = name || 'Attachment';
       $id('av_download').href = url + (url.indexOf('?') < 0 ? '?download=1' : '&download=1'); $id('av_download').setAttribute('download', name || '');
+      avZ = 1; avFit = null; $id('av_pct').textContent = '100%';
+      $id('av_zoom').style.display = isPdf ? 'none' : 'flex';
       $id('av_body').innerHTML = isPdf
         ? '<iframe src="' + escapeHtml(url) + '" title="' + escapeHtml(name || 'PDF') + '" style="width:100%;height:70vh;border:0;border-radius:8px;background:#fff;"></iframe>'
-        : '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(name || '') + '" style="max-width:100%;max-height:72vh;border-radius:8px;">';
+        : '<img class="zoomable" src="' + escapeHtml(url) + '" alt="' + escapeHtml(name || '') + '" style="max-width:100%;max-height:72vh;border-radius:8px;" draggable="false">';
+      var im = avImg_();
+      if (im) { var setFit = function () { avFit = im.offsetWidth; }; if (im.complete) setFit(); else im.addEventListener('load', setFit); }
       $id('attViewer').classList.add('open');
     }
     function closeAttViewer_() { $id('attViewer').classList.remove('open'); $id('av_body').innerHTML = ''; }
     $id('av_close').addEventListener('click', closeAttViewer_);
+    $id('av_in').addEventListener('click', function () { avSetZoom_(avZ * 1.4); });
+    $id('av_out').addEventListener('click', function () { avSetZoom_(avZ / 1.4); });
+    $id('av_fit').addEventListener('click', function () { avSetZoom_(1); });
+    (function () {                                       // wheel / double-click / drag-to-pan / pinch
+      var body = $id('av_body'), drag = null, pinch = null;
+      body.addEventListener('wheel', function (e) {
+        if (!avImg_()) return;
+        if (e.ctrlKey || e.metaKey) { e.preventDefault(); avSetZoom_(avZ * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY); }
+      }, { passive: false });
+      body.addEventListener('dblclick', function (e) {
+        if (!avImg_()) return; avSetZoom_(avZ > 1 ? 1 : 2.5, e.clientX, e.clientY);
+      });
+      body.addEventListener('mousedown', function (e) {
+        var im = avImg_(); if (!im || avZ === 1 || e.button !== 0) return;
+        drag = { x: e.clientX, y: e.clientY, l: body.scrollLeft, t: body.scrollTop }; im.classList.add('grabbing'); e.preventDefault();
+      });
+      window.addEventListener('mousemove', function (e) { if (drag) { body.scrollLeft = drag.l - (e.clientX - drag.x); body.scrollTop = drag.t - (e.clientY - drag.y); } });
+      window.addEventListener('mouseup', function () { if (drag) { drag = null; var im = avImg_(); if (im) im.classList.remove('grabbing'); } });
+      function dist(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+      body.addEventListener('touchstart', function (e) { if (e.touches.length === 2 && avImg_()) pinch = { d: dist(e.touches), z: avZ }; }, { passive: true });
+      body.addEventListener('touchmove', function (e) {
+        if (pinch && e.touches.length === 2) {
+          e.preventDefault();
+          avSetZoom_(pinch.z * dist(e.touches) / pinch.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+        }
+      }, { passive: false });
+      body.addEventListener('touchend', function (e) { if (e.touches.length < 2) pinch = null; }, { passive: true });
+    })();
     $id('attViewer').addEventListener('click', function (e) { if (e.target === this) closeAttViewer_(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && $id('attViewer').classList.contains('open')) closeAttViewer_(); });
+    document.addEventListener('keydown', function (e) { if (!$id('attViewer').classList.contains('open')) return;
+      if (e.key === 'Escape') closeAttViewer_();
+      else if (e.key === '+' || e.key === '=') avSetZoom_(avZ * 1.4);
+      else if (e.key === '-') avSetZoom_(avZ / 1.4);
+      else if (e.key === '0') avSetZoom_(1);
+    });
     $id('td_attList').addEventListener('click', function (e) {
       var a = e.target.closest ? e.target.closest('.att-view') : null; if (!a) return;
       e.preventDefault(); openAttViewer_(a.getAttribute('data-url'), a.getAttribute('data-name'), a.getAttribute('data-type'));
