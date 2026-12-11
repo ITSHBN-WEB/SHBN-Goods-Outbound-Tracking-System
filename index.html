@@ -1656,20 +1656,15 @@
       <span class="back-link" id="ts_back">&larr; Back</span>
       <div class="card" id="ts_filterCard">
         <h2>Goods Transfer Summary</h2>
-        <div class="seg" style="margin-bottom:14px;">
-          <button type="button" class="seg-btn active" id="tsModeMonth">Month</button>
-          <button type="button" class="seg-btn" id="tsModeRange">Date Range</button>
-        </div>
         <div class="field" id="ts_outletWrap" style="display:none;max-width:320px;margin-bottom:14px;"><label>Outlet</label><select id="ts_outlet"><option value="">Select outlet…</option></select></div>
+        <div class="row2" id="ts_rangeWrap">
+          <div class="field"><label>From</label><input type="date" id="ts_from"></div>
+          <div class="field"><label>To</label><input type="date" id="ts_to"></div>
+        </div>
         <div class="row2">
-          <div class="field" id="ts_monthWrap"><label>Month</label><input type="month" id="ts_month"></div>
           <div class="field" id="ts_statusWrap"><label>Show</label>
             <select id="ts_status"><option value="ALL">All (Pending &amp; Completed)</option><option value="PENDING">Pending only</option><option value="COMPLETED">Completed (all)</option><option value="COMPLETED_NOCOPY">Completed - copy-document not returned</option><option value="COMPLETED_COPY">Completed. Copy-Document Returned</option></select>
           </div>
-        </div>
-        <div class="row2" id="ts_rangeWrap" style="display:none;">
-          <div class="field"><label>From</label><input type="date" id="ts_from"></div>
-          <div class="field"><label>To</label><input type="date" id="ts_to"></div>
         </div>
         <div class="btn-row">
           <button class="btn-primary" id="ts_runBtn" type="button">Run</button>
@@ -1895,7 +1890,11 @@
         <div class="field" id="sr_outletWrap" style="display:none;max-width:320px;"><label>Outlet</label><select id="sr_outlet"><option value="">Select outlet…</option></select></div>
         <div class="field" style="max-width:320px;"><label>Status</label>
           <select id="sr_status"><option value="ALL">All</option><option value="PENDING" selected>Pending</option><option value="COMPLETED">Completed</option></select></div>
-        <p class="sr-help" id="sr_help">Choose All, Pending or Completed, then press Run. Click a column heading to sort the report.</p>
+        <div class="row2" style="max-width:660px;">
+          <div class="field"><label>RPO Date From</label><input type="date" id="sr_from"></div>
+          <div class="field"><label>RPO Date To</label><input type="date" id="sr_to"></div>
+        </div>
+        <p class="sr-help" id="sr_help">Choose the status and, if needed, an RPO date range (leave both dates empty for every date), then press Run. Click a column heading to sort the report.</p>
         <div class="btn-row">
           <button class="btn-primary" id="sr_runBtn" type="button">Run</button>
           <button class="btn-secondary" id="sr_printBtn" type="button" disabled>Print</button>
@@ -3118,6 +3117,7 @@
 
     // ---- click a column heading to sort (first click ascending, click again for descending) ----
     var SR_KEYS_BASE = ['supplier', 'department', 'brand', 'rpoNo', 'totalItem', 'totalCarton', 'rpoDateIso', 'reason', 'remark', 'submittedBy', 'dateSubmitted'];
+    var srPeriod = '';
     var srStatus = 'PENDING';                          // the status filter the current report was run with
     function srExtra_() { return srStatus !== 'PENDING'; }   // All / Completed also show Status, Pickup Date, Updated By
     function srKeys_() { return srExtra_() ? SR_KEYS_BASE.concat(['status', 'pickupDate', 'updatedBy']) : SR_KEYS_BASE; }
@@ -3181,7 +3181,7 @@
     function srTotalsText_() {
       var ctn = srRows.reduce(function (s2, r) { return s2 + Number(r.totalCarton || 0); }, 0), sup = {};
       srRows.forEach(function (r) { sup[r.supplier] = 1; });
-      return outletScopeText_(srScope) + '  ·  ' + srRows.length + ' ' + srNoun_(srRows.length) + ' / ' + ctn + ' cartons  ·  ' + Object.keys(sup).length + ' supplier' + (Object.keys(sup).length === 1 ? '' : 's') + '  ·  as at ' + srStamp;
+      return outletScopeText_(srScope) + '  ·  ' + (srPeriod ? srPeriod.trim() + '  ·  ' : '') + srRows.length + ' ' + srNoun_(srRows.length) + ' / ' + ctn + ' cartons  ·  ' + Object.keys(sup).length + ' supplier' + (Object.keys(sup).length === 1 ? '' : 's') + '  ·  as at ' + srStamp;
     }
     function renderSummaryReport() {
       $id('sr_resultsCard').style.display = 'block';
@@ -3195,12 +3195,15 @@
       var btn = this;
       if (cat_() !== 'OUTLET' && !$id('sr_outlet').value) { alert('Please select an outlet, or All outlets, before running the report.'); return; }
       var scope = cat_() === 'OUTLET' ? '' : $id('sr_outlet').value;
-      var st = $id('sr_status').value;
+      var st = $id('sr_status').value, df = $id('sr_from').value, dt = $id('sr_to').value;
+      if (df && dt && df > dt) { alert('The From date is after the To date.'); return; }
       btn.disabled = true; btn.textContent = 'Running...';
       api_('GET', '/api/summary?status=' + st + (scope ? '&' + rptScopeQs_('sr_outlet') : ''))
         .then(function (rows) {
           summaryRan = true; srScope = scope; srStatus = st; if (srSort.k >= srKeys_().length) srSort.k = 0;
           rows.forEach(prepRow_);
+          if (df || dt) rows = rows.filter(function (r) { return r.rpoDateIso && (!df || r.rpoDateIso >= df) && (!dt || r.rpoDateIso <= dt); });
+          srPeriod = df || dt ? 'RPO date ' + (df ? 'from ' + tplDate_(df) + ' ' : '') + (dt ? 'to ' + tplDate_(dt) : '') : '';
           srRows = sortSr_(rows); srStamp = nowStamp_();
           btn.disabled = false; btn.textContent = 'Run';
           renderSummaryReport();
@@ -4615,23 +4618,12 @@
 
     // ---------- Summary report ----------
     function statusText_(t) { return t.status === 'COMPLETED' ? (t.copyReturnedDate ? 'Completed. Copy-Document Returned' : 'Completed') : 'Pending'; }
-    var tsMode = 'month';
-    function setTsMode(m) {
-      tsMode = m;
-      $id('tsModeMonth').classList.toggle('active', m === 'month'); $id('tsModeRange').classList.toggle('active', m === 'range');
-      $id('ts_monthWrap').style.display = m === 'month' ? '' : 'none'; $id('ts_rangeWrap').style.display = m === 'range' ? '' : 'none';
-    }
-    $id('tsModeMonth').addEventListener('click', function () { setTsMode('month'); });
-    $id('tsModeRange').addEventListener('click', function () { setTsMode('range'); });
-    $id('ts_month').value = todayIso_().slice(0, 7);
+    (function () {                                       // default period: 1st of this month to today
+      var t = todayIso_(); $id('ts_from').value = t.slice(0, 8) + '01'; $id('ts_to').value = t;
+    })();
     $id('ts_back').addEventListener('click', function () { showScreen('homeScreen'); });
 
     function tsPeriod_() {
-      if (tsMode === 'month') {
-        var m = $id('ts_month').value; if (!/^\d{4}-\d{2}$/.test(m)) return { error: 'Please choose a month.' };
-        var last = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
-        return { from: m + '-01', to: m + '-' + String(last).padStart(2, '0'), label: new Date(m + '-01T00:00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) };
-      }
       var f = $id('ts_from').value, t = $id('ts_to').value;
       if (!f || !t) return { error: 'Please choose both From and To dates.' };
       if (f > t) return { error: 'The From date is after the To date.' };
