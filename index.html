@@ -1893,7 +1893,9 @@
       <div class="card">
         <h2>Summary Report</h2>
         <div class="field" id="sr_outletWrap" style="display:none;max-width:320px;"><label>Outlet</label><select id="sr_outlet"><option value="">Select outlet…</option></select></div>
-        <p class="sr-help" id="sr_help">Every pending return across all months, grouped by supplier, oldest RPO date first within each group.</p>
+        <div class="field" style="max-width:320px;"><label>Status</label>
+          <select id="sr_status"><option value="ALL">All</option><option value="PENDING" selected>Pending</option><option value="COMPLETED">Completed</option></select></div>
+        <p class="sr-help" id="sr_help">Choose All, Pending or Completed, then press Run. Click a column heading to sort the report.</p>
         <div class="btn-row">
           <button class="btn-primary" id="sr_runBtn" type="button">Run</button>
           <button class="btn-secondary" id="sr_printBtn" type="button" disabled>Print</button>
@@ -3115,10 +3117,15 @@
     }
 
     // ---- click a column heading to sort (first click ascending, click again for descending) ----
-    var SR_KEYS = ['supplier', 'department', 'brand', 'rpoNo', 'totalItem', 'totalCarton', 'rpoDateIso', 'reason', 'remark', 'submittedBy', 'dateSubmitted'];
+    var SR_KEYS_BASE = ['supplier', 'department', 'brand', 'rpoNo', 'totalItem', 'totalCarton', 'rpoDateIso', 'reason', 'remark', 'submittedBy', 'dateSubmitted'];
+    var srStatus = 'PENDING';                          // the status filter the current report was run with
+    function srExtra_() { return srStatus !== 'PENDING'; }   // All / Completed also show Status, Pickup Date, Updated By
+    function srKeys_() { return srExtra_() ? SR_KEYS_BASE.concat(['status', 'pickupDate', 'updatedBy']) : SR_KEYS_BASE; }
+    function srNoun_(n) { var w = srStatus === 'PENDING' ? 'pending return' : srStatus === 'COMPLETED' ? 'completed return' : 'return'; return w + (n === 1 ? '' : 's'); }
+    function srTitle_() { return (srStatus === 'PENDING' ? 'Pending' : srStatus === 'COMPLETED' ? 'Completed' : 'All') + ' Return Summary Report'; }
     var srSort = { k: 0, dir: 1 };                     // default: Supplier A-Z
     function srVal_(r, k) {
-      var key = SR_KEYS[k], v = r[key];
+      var key = srKeys_()[k], v = r[key];
       if (key === 'totalItem' || key === 'totalCarton') return v === '' || v === null || v === undefined ? -1 : Number(v);
       if (key === 'dateSubmitted') {
         var m = /(\d+)[\/.](\d+)[\/.](\d+)\D+(\d+):(\d+)\s*(AM|PM)?/i.exec(String(v || ''));
@@ -3144,21 +3151,25 @@
       }).map(function (o) { return o.r; });
     }
 
-    var SR_HEAD = ['Supplier', 'Department', 'Brand', 'RPO No', 'Total Item', 'Total Carton', 'RPO Date', 'Reason', 'Remark', 'Submitted By', 'Date Submitted'];
-    function srCells_(r) { return [r.supplier, r.department, r.brand, r.rpoNo, r.totalItem, r.totalCarton, r.rpoDate, r.reason, r.remark, r.submittedBy, r.dateSubmitted]; }
+    var SR_HEAD_BASE = ['Supplier', 'Department', 'Brand', 'RPO No', 'Total Item', 'Total Carton', 'RPO Date', 'Reason', 'Remark', 'Submitted By', 'Date Submitted'];
+    function srHead_() { return srExtra_() ? SR_HEAD_BASE.concat(['Status', 'Pickup Date', 'Updated By']) : SR_HEAD_BASE; }
+    function srCells_(r) {
+      var c = [r.supplier, r.department, r.brand, r.rpoNo, r.totalItem, r.totalCarton, r.rpoDate, r.reason, r.remark, r.submittedBy, r.dateSubmitted];
+      return srExtra_() ? c.concat([r.status, r.pickupDateDisplay || '', r.updatedBy || '']) : c;
+    }
     function srTableHtml_(cls) {
-      var oc = showOutletCol_(), n = SR_HEAD.length + 1 + (oc ? 1 : 0);
-      var w = [3].concat(oc ? [8] : [], [15, 8, 9, 9.5, 4.5, 5, 7.5, 8, 11, 7, 8.5]);
+      var oc = showOutletCol_(), n = srHead_().length + 1 + (oc ? 1 : 0);
+      var w = [3].concat(oc ? [8] : [], [15, 8, 9, 9.5, 4.5, 5, 7.5, 8, 11, 7, 8.5], srExtra_() ? [7.5, 7.5, 7] : []);
       var tot = w.reduce(function (a, b) { return a + b; }, 0);
       var cg = cls === 'print' ? '<colgroup>' + w.map(function (x) { return '<col style="width:' + (x * 100 / tot).toFixed(2) + '%">'; }).join('') + '</colgroup>' : '';
       var html = '<table class="ts-table">' + cg + '<thead><tr><th>#</th>' + (oc ? '<th>Outlet</th>' : '') +
-        SR_HEAD.map(function (h, i) {
-          var cl = (i === 4 || i === 5 ? 'num' : '') + (cls === 'screen' && i < SR_KEYS.length ? ' sortable' : '');
+        srHead_().map(function (h, i) {
+          var cl = (i === 4 || i === 5 ? 'num' : '') + (cls === 'screen' ? ' sortable' : '');
           var ar = cls === 'screen' && srSort.k === i ? '<span class="sort-ar">' + (srSort.dir === 1 ? ' \u25B2' : ' \u25BC') + '</span>' : '';
           return '<th' + (cl ? ' class="' + cl.trim() + '"' : '') + (cls === 'screen' ? ' data-k="' + i + '" title="Click to sort"' : '') + '>' + h + ar + '</th>';
         }).join('') + '</tr></thead><tbody>';
       outletGroups_(srRows, srScope).forEach(function (g) {
-        if (groupByOutlet_(srScope)) html += '<tr class="ts-group"><td colspan="' + n + '">' + escapeHtml(g.outlet) + '  -  ' + g.rows.length + ' pending return' + (g.rows.length === 1 ? '' : 's') + '</td></tr>';
+        if (groupByOutlet_(srScope)) html += '<tr class="ts-group"><td colspan="' + n + '">' + escapeHtml(g.outlet) + '  -  ' + g.rows.length + ' ' + srNoun_(g.rows.length) + '</td></tr>';
         g.rows.forEach(function (r, i) {
           html += '<tr><td>' + (i + 1) + '</td>' + (oc ? '<td>' + escapeHtml(r.outlet) + '</td>' : '') + srCells_(r).map(function (v, k) {
             return '<td' + (k === 4 || k === 5 ? ' class="num"' : k === 8 ? ' class="rm"' : '') + '>' + escapeHtml(v) + '</td>';
@@ -3170,12 +3181,12 @@
     function srTotalsText_() {
       var ctn = srRows.reduce(function (s2, r) { return s2 + Number(r.totalCarton || 0); }, 0), sup = {};
       srRows.forEach(function (r) { sup[r.supplier] = 1; });
-      return outletScopeText_(srScope) + '  ·  ' + srRows.length + ' pending return' + (srRows.length === 1 ? '' : 's') + ' / ' + ctn + ' cartons  ·  ' + Object.keys(sup).length + ' supplier' + (Object.keys(sup).length === 1 ? '' : 's') + '  ·  as at ' + srStamp;
+      return outletScopeText_(srScope) + '  ·  ' + srRows.length + ' ' + srNoun_(srRows.length) + ' / ' + ctn + ' cartons  ·  ' + Object.keys(sup).length + ' supplier' + (Object.keys(sup).length === 1 ? '' : 's') + '  ·  as at ' + srStamp;
     }
     function renderSummaryReport() {
       $id('sr_resultsCard').style.display = 'block';
       $id('sr_totals').textContent = srTotalsText_();
-      $id('sr_tableWrap').innerHTML = srRows.length ? srTableHtml_('screen') : '<div class="list-empty">No pending returns.</div>';
+      $id('sr_tableWrap').innerHTML = srRows.length ? srTableHtml_('screen') : '<div class="list-empty">No ' + srNoun_(2) + ' found.</div>';
       $id('sr_printBtn').disabled = $id('sr_xlsBtn').disabled = !srRows.length;
     }
     function nowStamp_() { var d = new Date(); return tplDate_(todayIso_()) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
@@ -3184,10 +3195,11 @@
       var btn = this;
       if (cat_() !== 'OUTLET' && !$id('sr_outlet').value) { alert('Please select an outlet, or All outlets, before running the report.'); return; }
       var scope = cat_() === 'OUTLET' ? '' : $id('sr_outlet').value;
+      var st = $id('sr_status').value;
       btn.disabled = true; btn.textContent = 'Running...';
-      api_('GET', '/api/summary' + (scope ? '?' + rptScopeQs_('sr_outlet') : ''))
+      api_('GET', '/api/summary?status=' + st + (scope ? '&' + rptScopeQs_('sr_outlet') : ''))
         .then(function (rows) {
-          summaryRan = true; srScope = scope;
+          summaryRan = true; srScope = scope; srStatus = st; if (srSort.k >= srKeys_().length) srSort.k = 0;
           rows.forEach(prepRow_);
           srRows = sortSr_(rows); srStamp = nowStamp_();
           btn.disabled = false; btn.textContent = 'Run';
@@ -3208,7 +3220,7 @@
     });
     document.getElementById('sr_printBtn').addEventListener('click', function () {
       if (!srRows.length) return;
-      printRoot_('<h1>Pending Return Summary Report</h1><p>' + escapeHtml(srTotalsText_()) + '</p>' + srTableHtml_('print'), '@page{ size:A4 landscape; margin:10mm; }');
+      printRoot_('<h1>' + srTitle_() + '</h1><p>' + escapeHtml(srTotalsText_()) + '</p>' + srTableHtml_('print'), '@page{ size:A4 landscape; margin:10mm; }');
     });
 
     // ---------- Minimal .xlsx writer (no library): one sheet, bold header, column widths, numbers kept as numbers ----------
@@ -3263,17 +3275,17 @@
     }
     document.getElementById('sr_xlsBtn').addEventListener('click', function () {
       if (!srRows.length) return;
-      var oc = showOutletCol_(), head = ['#'].concat(oc ? ['Outlet'] : [], SR_HEAD);
-      var rows = [[{ v: 'Pending Return Summary Report', s: 3 }], [srTotalsText_()], []];
+      var oc = showOutletCol_(), head = ['#'].concat(oc ? ['Outlet'] : [], srHead_());
+      var rows = [[{ v: srTitle_(), s: 3 }], [srTotalsText_()], []];
       rows.push(head.map(function (h) { return { v: h, s: 1 }; }));
       outletGroups_(srRows, srScope).forEach(function (g) {
-        if (groupByOutlet_(srScope)) rows.push([{ v: g.outlet + '  -  ' + g.rows.length + ' pending return' + (g.rows.length === 1 ? '' : 's'), s: 2 }].concat(head.slice(1).map(function () { return { v: '', s: 2 }; })));
+        if (groupByOutlet_(srScope)) rows.push([{ v: g.outlet + '  -  ' + g.rows.length + ' ' + srNoun_(g.rows.length), s: 2 }].concat(head.slice(1).map(function () { return { v: '', s: 2 }; })));
         g.rows.forEach(function (r, i) {
           rows.push([i + 1].concat(oc ? [r.outlet] : [], srCells_(r).map(function (v, k) { return (k === 4 || k === 5) && v !== '' && !isNaN(Number(v)) ? Number(v) : v; })));
         });
       });
-      var widths = [5].concat(oc ? [13] : [], [34, 16, 20, 14, 11, 13, 13, 14, 30, 14, 20]);
-      downloadBytes_(buildXlsx_('Pending Returns', rows, widths), 'pending-return-summary-' + todayIso_() + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      var widths = [5].concat(oc ? [13] : [], [34, 16, 20, 14, 11, 13, 13, 14, 30, 14, 20], srExtra_() ? [13, 13, 16] : []);
+      downloadBytes_(buildXlsx_(srStatus === 'PENDING' ? 'Pending Returns' : srStatus === 'COMPLETED' ? 'Completed Returns' : 'All Returns', rows, widths), srStatus.toLowerCase() + '-return-summary-' + todayIso_() + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     });
 
     // ---------- Auto-hide sidebar ----------
